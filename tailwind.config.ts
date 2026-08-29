@@ -1,0 +1,2 @@
+import type { Config } from "tailwindcss";
+export default {content:["./app/**/*.{js,ts,jsx,tsx}","./components/**/*.{js,ts,jsx,tsx}"],theme:{extend:{colors:{ink:"#17211b",brand:{50:"#f1f8f4",100:"#dceddf",500:"#52956b",600:"#397c55",700:"#2c6645"},cream:"#f8f7f2",peach:"#f4c8a6"},boxShadow:{card:"0 8px 30px rgba(31,54,40,.07)"},fontFamily:{sans:["Pretendard","Apple SD Gothic Neo","Noto Sans KR","sans-serif"]}}},plugins:[]} satisfies Config;
