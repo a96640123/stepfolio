@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Pin } from "lucide-react";
 import type { Activity } from "@/lib/data";
+import { GrowthTree } from "./growth-tree";
 
 const topics = [
   { name: "소프트웨어·로봇", terms: /코딩|앱|로봇|프로그래밍|데이터/, activity: "생활 속 불편 하나를 골라 해결 화면이나 작동 순서를 그려 보세요." },
@@ -10,17 +12,59 @@ const topics = [
   { name: "교육·지역사회", terms: /교육|봉사|돌봄|상담|리더십/, activity: "누군가에게 알려주고 싶은 내용을 한 장으로 정리하고 설명해 보세요." },
 ];
 
-export function YearPlan({ userId, year, records }: { userId: string; year: string; records: Activity[] }) {
+type GoalTask = { id: string; text: string; done: boolean };
+
+export function YearPlan({ userId, year, records, children }: {
+  userId: string; year: string; records: Activity[]; children?: React.ReactNode;
+}) {
   const key = `stepfolio.goal.${userId}.${year}`;
+  const completionKey = `${key}.completed`;
+  const checklistKey = `${key}.checklist`;
+  const [tasks, setTasks] = useState<GoalTask[]>([]);
+  const [taskText, setTaskText] = useState("");
+  const [taskError, setTaskError] = useState(false);
   const [goal, setGoal] = useState("");
   const [saved, setSaved] = useState("");
-  const [status, setStatus] = useState("");
+  const [completedGoal, setCompletedGoal] = useState("");
+  const [saveError, setSaveError] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     const value = localStorage.getItem(key) ?? "";
     setGoal(value);
     setSaved(value);
-  }, [key]);
+    setCompletedGoal(localStorage.getItem(completionKey) ?? "");
+    try {
+      const stored = JSON.parse(localStorage.getItem(checklistKey) ?? "[]");
+      setTasks(Array.isArray(stored) ? stored : []);
+    } catch { setTasks([]); }
+  }, [key, completionKey, checklistKey]);
+
+  const checkedCount = tasks.filter(task => task.done).length;
+
+  function saveTasks(next: GoalTask[]) {
+    try {
+      localStorage.setItem(checklistKey, JSON.stringify(next));
+      setTasks(next);
+      setTaskError(false);
+      return true;
+    } catch {
+      setTaskError(true);
+      return false;
+    }
+  }
+
+  const achieved = Boolean(saved.trim() && completedGoal === saved);
+
+  function toggleAchievement() {
+    if (!saved.trim()) return;
+    try {
+      if (achieved) localStorage.removeItem(completionKey);
+      else localStorage.setItem(completionKey, saved);
+      setCompletedGoal(achieved ? "" : saved);
+      setSaveError(false);
+    } catch { setSaveError(true); }
+  }
 
   const suggestions = topics.map(topic => ({
     ...topic,
@@ -30,22 +74,92 @@ export function YearPlan({ userId, year, records }: { userId: string; year: stri
     .sort((a,b) => Number(b.goalMatch) - Number(a.goalMatch) || b.matches.length - a.matches.length)
     .slice(0, 2);
 
-  return <div className="mt-6 grid gap-5 lg:grid-cols-2">
-    <form className="card p-6" onSubmit={event => {
+  const form = <form onSubmit={event => {
       event.preventDefault();
       try {
-        localStorage.setItem(key, goal.trim());
-        setSaved(goal.trim());
-        setStatus("이 브라우저에 목표를 저장했어요.");
-      } catch { setStatus("목표를 저장하지 못했어요."); }
+        const nextGoal = goal.trim();
+        if (nextGoal !== saved) {
+          localStorage.removeItem(completionKey);
+          setCompletedGoal("");
+        }
+        localStorage.setItem(key, nextGoal);
+        setSaved(nextGoal);
+        setEditing(false);
+        setSaveError(false);
+      } catch { setSaveError(true); }
     }}>
-      <label className="block text-lg font-black" htmlFor="year-goal">{year}년 나의 목표</label>
-      <textarea id="year-goal" className="field mt-3 min-h-24" value={goal}
-        onChange={event => { setGoal(event.target.value); setStatus(""); }} maxLength={600}
+      <label className={children ? "sr-only" : "block text-lg font-black"} htmlFor="year-goal">{year}년 나의 목표</label>
+      <textarea id="year-goal" autoFocus={Boolean(children)} className="field mt-3 min-h-24 text-ink" value={goal}
+        onChange={event => { setGoal(event.target.value); setSaveError(false); }} maxLength={600}
         placeholder="예: 관심 있는 진로를 찾아 관련 활동을 한 번 해보기" />
-      <button className="btn-primary mt-3" type="submit">목표 저장</button>
-      <p role="status" className="mt-2 text-sm">{status}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="btn-primary" type="submit">목표 저장</button>
+        {children && <button className="btn-soft" type="button" onClick={() => {
+          setGoal(saved);
+          setEditing(false);
+          setSaveError(false);
+        }}>취소</button>}
+      </div>
+    </form>;
+
+  const checklist = <div className="mt-5 border-t border-current/20 pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-bold">세부 목표 체크리스트</h3>
+      <span className="text-sm">{checkedCount}/{tasks.length} 완료</span>
+    </div>
+    {tasks.length > 0 && <ul className="mt-3 space-y-2">
+      {tasks.map(task => <li key={task.id} className="flex items-start justify-between gap-2">
+        <label className="flex min-w-0 cursor-pointer items-start gap-2 py-1 text-sm">
+          <input type="checkbox" checked={task.done} className="mt-0.5 size-4 shrink-0 accent-brand-600"
+            onChange={() => saveTasks(tasks.map(item => item.id === task.id ? { ...item, done: !item.done } : item))} />
+          <span className={task.done ? "break-words line-through opacity-80" : "break-words"}>{task.text}</span>
+        </label>
+        <button type="button" aria-label={`${task.text} 삭제`} className="shrink-0 px-1 py-1 text-xs underline"
+          onClick={() => saveTasks(tasks.filter(item => item.id !== task.id))}>삭제</button>
+      </li>)}
+    </ul>}
+    <form className="mt-3 flex flex-wrap gap-2" onSubmit={event => {
+      event.preventDefault();
+      const text = taskText.trim();
+      if (text && saveTasks([...tasks, { id: crypto.randomUUID(), text, done: false }])) setTaskText("");
+    }}>
+      <input aria-label="새 세부 목표" className="field min-w-0 flex-1 text-sm text-ink" maxLength={160}
+        value={taskText} onChange={event => setTaskText(event.target.value)} placeholder="예: 관심 분야 책 한 권 읽기" />
+      <button type="submit" disabled={!taskText.trim()} className="btn-soft text-sm disabled:opacity-50">추가</button>
     </form>
+    {taskError && <p role="alert" className="mt-2 text-sm">체크리스트를 저장하지 못했어요. 다시 시도해 주세요.</p>}
+  </div>;
+
+  return <div className={children ? "grid gap-5" : "mt-6 grid gap-5 lg:grid-cols-2"}>
+    {children ? <section className="grid items-start gap-8 rounded-[2rem] bg-[#315f49] p-7 text-white shadow-card sm:p-10 xl:grid-cols-[1.25fr_1fr]">
+      {children}
+      <section aria-labelledby="goal-heading" className="min-w-0 rounded-3xl border border-white/20 bg-black/10 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="goal-heading" className="flex items-center gap-2.5 text-xl font-black">
+            <Pin size={19} className="shrink-0 rotate-12 text-peach" aria-hidden="true" />
+            {year}년 나의 목표
+          </h2>
+          {!editing && <button className="rounded-xl border border-white/40 px-3 py-2 text-sm font-bold hover:bg-white/10" type="button" onClick={() => {
+            setGoal(saved);
+            setSaveError(false);
+            setEditing(true);
+          }}>목표 수정</button>}
+        </div>
+        {editing ? form : <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-white/90">{saved || "아직 설정한 목표가 없어요."}</p>}
+        {saveError && <p role="alert" className="mt-3 text-sm font-semibold text-red-200">목표를 저장하지 못했어요.</p>}
+        {checklist}
+      </section>
+    </section> : <>
+      <div className="card p-6">
+        {form}
+        {saved.trim() && <label className="mt-4 flex w-fit cursor-pointer items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm font-bold text-brand-700">
+          <input type="checkbox" checked={achieved} disabled={goal.trim() !== saved} onChange={toggleAchievement} className="size-4 accent-brand-700" />
+          달성 완료
+        </label>}
+        {saveError && <p role="alert" className="mt-2 text-sm text-red-800">목표를 저장하지 못했어요.</p>}
+        {checklist}
+      </div>
+    </>}
     <section className="card p-6">
       <h2 className="text-lg font-black">진로 탐색 도우미</h2>
       <p className="mt-2 text-sm">기록과 목표에 나온 단어를 바탕으로 탐색할 분야를 제안해요.</p>
@@ -60,5 +174,6 @@ export function YearPlan({ userId, year, records }: { userId: string; year: stri
         <a href="https://www.nlcy.go.kr/NLCY/contents/C10505000000.do" target="_blank" rel="noreferrer">청소년 진로 도서 목록</a>
       </div>
     </section>
+    {!children && <GrowthTree year={year} count={records.length} checkedCount={checkedCount} achieved={achieved} />}
   </div>;
 }
