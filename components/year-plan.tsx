@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pin } from "lucide-react";
 import type { Activity } from "@/lib/data";
 import { GrowthTree } from "./growth-tree";
+import { loadYearPlan, saveYearPlan, type GoalTask, type YearPlanData } from "@/lib/year-plans";
 
 const topics = [
   { name: "소프트웨어·로봇", terms: /코딩|앱|로봇|프로그래밍|데이터/, activity: "생활 속 불편 하나를 골라 해결 화면이나 작동 순서를 그려 보세요." },
@@ -12,58 +13,64 @@ const topics = [
   { name: "교육·지역사회", terms: /교육|봉사|돌봄|상담|리더십/, activity: "누군가에게 알려주고 싶은 내용을 한 장으로 정리하고 설명해 보세요." },
 ];
 
-type GoalTask = { id: string; text: string; done: boolean };
-
 export function YearPlan({ userId, year, records, children }: {
   userId: string; year: string; records: Activity[]; children?: React.ReactNode;
 }) {
-  const key = `stepfolio.goal.${userId}.${year}`;
-  const completionKey = `${key}.completed`;
-  const checklistKey = `${key}.checklist`;
   const [tasks, setTasks] = useState<GoalTask[]>([]);
   const [taskText, setTaskText] = useState("");
   const [taskError, setTaskError] = useState(false);
   const [goal, setGoal] = useState("");
   const [saved, setSaved] = useState("");
-  const [completedGoal, setCompletedGoal] = useState("");
+  const [achieved, setAchieved] = useState(false);
+  const [revision, setRevision] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const writeLock = useRef(false);
   const [saveError, setSaveError] = useState(false);
   const [editing, setEditing] = useState(false);
 
   useEffect(() => {
-    const value = localStorage.getItem(key) ?? "";
-    setGoal(value);
-    setSaved(value);
-    setCompletedGoal(localStorage.getItem(completionKey) ?? "");
-    try {
-      const stored = JSON.parse(localStorage.getItem(checklistKey) ?? "[]");
-      setTasks(Array.isArray(stored) ? stored : []);
-    } catch { setTasks([]); }
-  }, [key, completionKey, checklistKey]);
+    let active = true;
+    loadYearPlan(userId, year).then(plan => {
+      if (!active) return;
+      setGoal(plan?.goal ?? "");
+      setSaved(plan?.goal ?? "");
+      setTasks(plan?.tasks ?? []);
+      setAchieved(plan?.achieved ?? false);
+      setRevision(plan?.revision ?? null);
+    }).catch(() => { if (active) setLoadError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [userId, year]);
 
   const checkedCount = tasks.filter(task => task.done).length;
 
-  function saveTasks(next: GoalTask[]) {
+  async function persist(next: YearPlanData) {
+    if (loading || loadError || writeLock.current) return false;
+    writeLock.current = true;
+    setSaving(true);
     try {
-      localStorage.setItem(checklistKey, JSON.stringify(next));
-      setTasks(next);
+      const plan = await saveYearPlan(userId, year, next, revision);
+      setRevision(plan.revision);
+      setSaved(plan.goal);
+      setAchieved(plan.achieved);
+      setTasks(plan.tasks);
       setTaskError(false);
+      setSaveError(false);
       return true;
     } catch {
-      setTaskError(true);
       return false;
+    } finally {
+      writeLock.current = false;
+      setSaving(false);
     }
   }
 
-  const achieved = Boolean(saved.trim() && completedGoal === saved);
-
-  function toggleAchievement() {
-    if (!saved.trim()) return;
-    try {
-      if (achieved) localStorage.removeItem(completionKey);
-      else localStorage.setItem(completionKey, saved);
-      setCompletedGoal(achieved ? "" : saved);
-      setSaveError(false);
-    } catch { setSaveError(true); }
+  async function saveTasks(next: GoalTask[]) {
+    const ok = await persist({ goal: saved, achieved, tasks: next });
+    if (!ok) setTaskError(true);
+    return ok;
   }
 
   const suggestions = topics.map(topic => ({
@@ -74,26 +81,18 @@ export function YearPlan({ userId, year, records, children }: {
     .sort((a,b) => Number(b.goalMatch) - Number(a.goalMatch) || b.matches.length - a.matches.length)
     .slice(0, 2);
 
-  const form = <form onSubmit={event => {
+  const form = <form onSubmit={async event => {
       event.preventDefault();
-      try {
-        const nextGoal = goal.trim();
-        if (nextGoal !== saved) {
-          localStorage.removeItem(completionKey);
-          setCompletedGoal("");
-        }
-        localStorage.setItem(key, nextGoal);
-        setSaved(nextGoal);
-        setEditing(false);
-        setSaveError(false);
-      } catch { setSaveError(true); }
+      const nextGoal = goal.trim();
+      if (await persist({ goal: nextGoal, achieved: nextGoal === saved && achieved, tasks })) setEditing(false);
+      else setSaveError(true);
     }}>
       <label className={children ? "sr-only" : "block text-lg font-black"} htmlFor="year-goal">{year}년 나의 목표</label>
       <textarea id="year-goal" autoFocus={Boolean(children)} className="field mt-3 min-h-24 text-ink" value={goal}
         onChange={event => { setGoal(event.target.value); setSaveError(false); }} maxLength={600}
         placeholder="예: 관심 있는 진로를 찾아 관련 활동을 한 번 해보기" />
       <div className="mt-3 flex flex-wrap gap-2">
-        <button className="btn-primary" type="submit">목표 저장</button>
+        <button className="btn-primary" type="submit" disabled={saving}>목표 저장</button>
         {children && <button className="btn-soft" type="button" onClick={() => {
           setGoal(saved);
           setEditing(false);
@@ -110,24 +109,24 @@ export function YearPlan({ userId, year, records, children }: {
     {tasks.length > 0 && <ul className="mt-3 space-y-2">
       {tasks.map(task => <li key={task.id} className="flex items-start justify-between gap-2">
         <label className="flex min-w-0 cursor-pointer items-start gap-2 py-1 text-sm">
-          <input type="checkbox" checked={task.done} className="mt-0.5 size-4 shrink-0 accent-brand-600"
+          <input type="checkbox" checked={task.done} disabled={saving} className="mt-0.5 size-4 shrink-0 accent-brand-600"
             onChange={() => saveTasks(tasks.map(item => item.id === task.id ? { ...item, done: !item.done } : item))} />
           <span className={task.done ? "break-words line-through opacity-80" : "break-words"}>{task.text}</span>
         </label>
-        <button type="button" aria-label={`${task.text} 삭제`} className="shrink-0 px-1 py-1 text-xs underline"
+        <button type="button" disabled={saving} aria-label={`${task.text} 삭제`} className="shrink-0 px-1 py-1 text-xs underline"
           onClick={() => saveTasks(tasks.filter(item => item.id !== task.id))}>삭제</button>
       </li>)}
     </ul>}
-    <form className="mt-3 flex flex-wrap gap-2" onSubmit={event => {
+    <form className="mt-3 flex flex-wrap gap-2" onSubmit={async event => {
       event.preventDefault();
       const text = taskText.trim();
-      if (text && saveTasks([...tasks, { id: crypto.randomUUID(), text, done: false }])) setTaskText("");
+      if (text && await saveTasks([...tasks, { id: crypto.randomUUID(), text, done: false }])) setTaskText("");
     }}>
       <input aria-label="새 세부 목표" className="field min-w-0 flex-1 text-sm text-ink" maxLength={160}
         value={taskText} onChange={event => setTaskText(event.target.value)} placeholder="예: 관심 분야 책 한 권 읽기" />
-      <button type="submit" disabled={!taskText.trim()} className="btn-soft text-sm disabled:opacity-50">추가</button>
+      <button type="submit" disabled={!taskText.trim() || saving} className="btn-soft text-sm disabled:opacity-50">추가</button>
     </form>
-    {taskError && <p role="alert" className="mt-2 text-sm">체크리스트를 저장하지 못했어요. 다시 시도해 주세요.</p>}
+    {taskError && <p role="alert" className="mt-2 text-sm">체크리스트를 저장하지 못했어요. 입력 내용을 확인한 뒤 새로고침해 다시 시도해 주세요.</p>}
   </div>;
 
   return <div className={children ? "grid gap-5" : "mt-6 grid gap-5 lg:grid-cols-2"}>
@@ -139,25 +138,31 @@ export function YearPlan({ userId, year, records, children }: {
             <Pin size={19} className="shrink-0 rotate-12 text-peach" aria-hidden="true" />
             {year}년 나의 목표
           </h2>
-          {!editing && <button className="rounded-xl border border-white/40 px-3 py-2 text-sm font-bold hover:bg-white/10" type="button" onClick={() => {
+          {!editing && !loading && !loadError && <button className="rounded-xl border border-white/40 px-3 py-2 text-sm font-bold hover:bg-white/10" type="button" onClick={() => {
             setGoal(saved);
             setSaveError(false);
             setEditing(true);
           }}>목표 수정</button>}
         </div>
-        {editing ? form : <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-white/90">{saved || "아직 설정한 목표가 없어요."}</p>}
+        {loading ? <p role="status" className="mt-3 text-sm">목표를 불러오는 중이에요…</p> : loadError
+          ? <p role="alert" className="mt-3 text-sm">목표를 불러오지 못했어요. 연결을 확인하고 새로고침해 주세요.</p>
+          : editing ? form : <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-white/90">{saved || "아직 설정한 목표가 없어요."}</p>}
         {saveError && <p role="alert" className="mt-3 text-sm font-semibold text-red-200">목표를 저장하지 못했어요.</p>}
-        {checklist}
+        {!loading && !loadError && checklist}
       </section>
     </section> : <>
       <div className="card p-6">
-        {form}
+        {loading ? <p role="status">목표를 불러오는 중이에요…</p> : loadError
+          ? <p role="alert">목표를 불러오지 못했어요. 연결을 확인하고 새로고침해 주세요.</p> : form}
         {saved.trim() && <label className="mt-4 flex w-fit cursor-pointer items-center gap-2 rounded-xl bg-brand-50 px-3 py-2 text-sm font-bold text-brand-700">
-          <input type="checkbox" checked={achieved} disabled={goal.trim() !== saved} onChange={toggleAchievement} className="size-4 accent-brand-700" />
+          <input type="checkbox" checked={achieved} disabled={saving || goal.trim() !== saved}
+            onChange={async event => {
+              if (!await persist({ goal: saved, achieved: event.target.checked, tasks })) setSaveError(true);
+            }} className="size-4 accent-brand-700" />
           달성 완료
         </label>}
         {saveError && <p role="alert" className="mt-2 text-sm text-red-800">목표를 저장하지 못했어요.</p>}
-        {checklist}
+        {!loading && !loadError && checklist}
       </div>
     </>}
     <section className="card p-6">
