@@ -1,20 +1,73 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Activity } from "@/lib/data";
 import { categoryLabel, downloadPowerPoint, downloadWord, fields, preparePhotos, type Photo } from "@/lib/portfolio-export";
 import { loadActivityPhotos } from "@/lib/activity-photos";
 import type { PortfolioRecord } from "@/lib/portfolio-export";
+import { listPrivatePortfolios, readPortfolioExtras, savePrivatePortfolio, type DraftPhoto, type PrivatePortfolio } from "@/lib/private-portfolios";
 
 export function PortfolioExport({ activities, name, userId }: { activities: Activity[]; name: string; userId: string }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const [photos, setPhotos] = useState<Record<string, Photo[]>>({});
+  const [photos, setPhotos] = useState<Record<string, DraftPhoto[]>>({});
+  const [saved, setSaved] = useState<PrivatePortfolio[]>([]);
+  const [current, setCurrent] = useState<PrivatePortfolio | null>(null);
+  const [listError, setListError] = useState(false);
+  const [listed, setListed] = useState(false);
+  const [notice, setNotice] = useState("");
   const [title, setTitle] = useState("나의 성장 이야기");
   const [preview, setPreview] = useState<PortfolioRecord[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const records = activities.filter(r => selected.includes(r.id)).map(r => ({ ...r, photos: photos[r.id] ?? [] }));
   const heading = title.trim() || "나의 성장 이야기";
+
+  useEffect(() => {
+    let active = true;
+    listPrivatePortfolios(userId).then(items => {
+      if (active) setSaved(items);
+    }).catch(() => {
+      if (active) setListError(true);
+    }).finally(() => {
+      if (active) setListed(true);
+    });
+    return () => { active = false; };
+  }, [userId]);
+
+  async function openSaved(item: PrivatePortfolio) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const extras = await readPortfolioExtras(userId, item);
+      setCurrent(item);
+      setTitle(item.title);
+      setSelected(item.record_ids);
+      setPhotos(extras);
+      if (item.record_ids.some(id => !activities.some(record => record.id === id))) {
+        setNotice("일부 원본 기록을 찾을 수 없어 현재 남아 있는 기록만 표시했어요.");
+      }
+    } catch {
+      setError("포트폴리오를 열지 못했어요. 다시 시도해 주세요.");
+    } finally { setBusy(false); }
+  }
+
+  async function saveDraft() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const item = await savePrivatePortfolio(userId, current, heading, records.map(record => record.id), photos);
+      setCurrent(item);
+      setSaved(items => [item, ...items.filter(other => other.id !== item.id)]);
+      setPhotos(Object.fromEntries(Object.entries(item.extra_photos).map(([id, stored]) => [
+        id, stored.map((photo, index) => ({ ...photo, url: photos[id][index].url })),
+      ])));
+      setNotice("내 비공개 포트폴리오에 저장했어요.");
+    } catch {
+      setError("포트폴리오를 저장하지 못했어요. 다른 기기에서 수정했다면 새로고침 후 다시 열어 주세요.");
+    } finally { setBusy(false); }
+  }
 
   async function attach(id: string, files: File[]) {
     if (!files.length) return;
@@ -46,12 +99,27 @@ export function PortfolioExport({ activities, name, userId }: { activities: Acti
   }
 
   return <div className="grid gap-6 xl:grid-cols-[1fr_.85fr]">
+    <section className="card p-5 xl:col-span-2" aria-label="내 비공개 포트폴리오">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-black">내 비공개 포트폴리오</h2>
+        <button type="button" className="btn-soft" disabled={busy} onClick={() => {
+          setCurrent(null); setSelected([]); setPhotos({}); setTitle("나의 성장 이야기"); setNotice(""); setError("");
+        }}>새로 만들기</button>
+      </div>
+      {!listed && <p className="mt-3 text-sm">저장한 포트폴리오를 불러오는 중이에요…</p>}
+      {listError && <p role="alert" className="mt-3 text-sm text-red-700">저장 목록을 불러오지 못했어요. Supabase 설정을 확인하고 다시 열어 주세요.</p>}
+      {listed && !listError && !saved.length && <p className="mt-3 text-sm">아직 저장한 포트폴리오가 없어요.</p>}
+      {saved.length > 0 && <ul className="mt-3 flex flex-wrap gap-2">{saved.map(item => <li key={item.id}>
+        <button type="button" disabled={busy} aria-pressed={current?.id === item.id} className="btn-soft break-words"
+          onClick={() => void openSaved(item)}>{item.title} <span className="text-xs">열기</span></button>
+      </li>)}</ul>}
+    </section>
     <section>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <b>{records.length}개 선택됨</b>
         <div className="flex gap-4 text-sm font-bold text-brand-700">
-          <button type="button" onClick={() => setSelected(activities.map(r => r.id))}>전체 선택</button>
-          <button type="button" onClick={() => setSelected([])}>전체 해제</button>
+          <button type="button" disabled={busy} onClick={() => setSelected(activities.map(r => r.id))}>전체 선택</button>
+          <button type="button" disabled={busy} onClick={() => setSelected([])}>전체 해제</button>
         </div>
       </div>
       {!activities.length && <p className="card p-6">내보낼 활동 기록이 아직 없어요.</p>}
@@ -59,7 +127,7 @@ export function PortfolioExport({ activities, name, userId }: { activities: Acti
         const checked = selected.includes(record.id);
         return <article key={record.id} className={`card p-4 ${checked ? "ring-2 ring-brand-500" : ""}`}>
           <label className="flex cursor-pointer items-center gap-4">
-            <input type="checkbox" checked={checked} className="size-5 shrink-0 accent-brand-700"
+            <input type="checkbox" checked={checked} disabled={busy} className="size-5 shrink-0 accent-brand-700"
               onChange={event => setSelected(ids => event.target.checked ? [...ids, record.id] : ids.filter(id => id !== record.id))} />
             <span className="min-w-0">
               <span className="block text-xs font-bold text-brand-700">{categoryLabel(record)} / {record.date}</span>
@@ -73,7 +141,7 @@ export function PortfolioExport({ activities, name, userId }: { activities: Acti
             </label>
             <div className="mt-2 flex flex-wrap gap-2">{(photos[record.id] ?? []).map((photo, index) => <figure key={index}>
               <img src={photo.url} alt={`첨부 사진 ${index + 1}`} className="h-16 w-20 rounded-lg object-cover" />
-              <button type="button" className="text-xs text-brand-700" aria-label={`사진 ${index + 1} 삭제`}
+              <button type="button" disabled={busy} className="text-xs text-brand-700" aria-label={`사진 ${index + 1} 삭제`}
                 onClick={() => setPhotos(current => ({ ...current, [record.id]: current[record.id].filter((_, i) => i !== index) }))}>삭제</button>
             </figure>)}</div>
           </div>}
@@ -84,7 +152,7 @@ export function PortfolioExport({ activities, name, userId }: { activities: Acti
       <div className="bg-[#254839] p-7 text-white">
         <label htmlFor="portfolio-title" className="text-sm font-bold text-peach">포트폴리오 제목</label>
         <input id="portfolio-title" className="mt-2 w-full rounded-lg bg-white/10 p-2 text-xl font-black"
-          maxLength={80} value={title} onChange={event => setTitle(event.target.value)} />
+          maxLength={80} disabled={busy} value={title} onChange={event => setTitle(event.target.value)} />
         <p className="mt-3 text-sm text-white/80">{name}</p>
       </div>
       <div className="space-y-4 p-6">
@@ -93,6 +161,8 @@ export function PortfolioExport({ activities, name, userId }: { activities: Acti
           <li key={r.id} className="break-words border-b pb-2">{r.title} <span className="text-black/55">({r.date}{r.photos.length ? `, 사진 ${r.photos.length}장` : ""})</span></li>
         )}</ul> : <p className="text-sm">왼쪽에서 내보낼 기록에 체크해 주세요.</p>}
         <div className="flex flex-wrap gap-2">
+          <button className="btn-primary disabled:opacity-40" disabled={!records.length || busy || !listed || listError}
+            onClick={() => void saveDraft()}>{current ? "수정 저장" : "비공개로 저장"}</button>
           <button className="btn-soft disabled:opacity-40" disabled={!records.length || busy} onClick={() => void download("preview")}>미리보기</button>
           <button className="btn-primary disabled:opacity-40" disabled={!records.length || busy} onClick={() => void download("docx")}>Word</button>
           <button className="btn-primary disabled:opacity-40" disabled={!records.length || busy} onClick={() => void download("pptx")}>PowerPoint</button>
@@ -100,6 +170,7 @@ export function PortfolioExport({ activities, name, userId }: { activities: Acti
         </div>
         <p className="text-xs text-black/60">기록에 저장된 사진도 자동으로 포함돼요. Word와 PowerPoint에서 내용과 사진을 편집할 수 있어요.</p>
         {busy && <p role="status" className="text-sm">처리 중이에요…</p>}
+        {notice && <p role="status" className="text-sm text-brand-700">{notice}</p>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       </div>
     </section>
