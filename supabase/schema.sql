@@ -1,3 +1,4 @@
+-- Full product draft for reference only. Apply supabase/migrations in order.
 create type public.activity_category as enum ('school','club','competition','award','volunteer','leadership','project','reading','personal','career');
 create type public.visibility as enum ('private','public');
 create table public.profiles (id uuid primary key references auth.users on delete cascade, username text unique, display_name text not null, bio text, avatar_path text, created_at timestamptz not null default now());
@@ -13,14 +14,12 @@ create index activities_user_date_idx on public.activities(user_id,activity_date
 alter table public.profiles enable row level security; alter table public.activities enable row level security; alter table public.activity_photos enable row level security; alter table public.tags enable row level security; alter table public.activity_tags enable row level security; alter table public.books enable row level security; alter table public.reading_records enable row level security; alter table public.portfolios enable row level security; alter table public.portfolio_items enable row level security;
 create policy "own profiles" on public.profiles for all using(id=auth.uid()) with check(id=auth.uid());
 create policy "own activities" on public.activities for all using(user_id=auth.uid()) with check(user_id=auth.uid());
-create policy "activities selected for public portfolios" on public.activities for select using(exists(select 1 from public.portfolio_items i join public.portfolios p on p.id=i.portfolio_id where i.activity_id=activities.id and p.is_public=true));
 create policy "own photos" on public.activity_photos for all using(user_id=auth.uid()) with check(user_id=auth.uid());
 create policy "own tags" on public.tags for all using(user_id=auth.uid()) with check(user_id=auth.uid());
 create policy "own books" on public.books for all using(user_id=auth.uid()) with check(user_id=auth.uid());
 create policy "own reading" on public.reading_records for all using(user_id=auth.uid()) with check(user_id=auth.uid());
 create policy "own portfolios" on public.portfolios for all using(user_id=auth.uid()) with check(user_id=auth.uid());
 create policy "public portfolio metadata" on public.portfolios for select using(is_public=true);
-create policy "public portfolio profiles" on public.profiles for select using(exists(select 1 from public.portfolios p where p.user_id=profiles.id and p.is_public=true));
 create policy "own activity tags" on public.activity_tags for all using(exists(select 1 from public.activities a where a.id=activity_id and a.user_id=auth.uid()));
 create policy "own portfolio items" on public.portfolio_items for all using(exists(select 1 from public.portfolios p where p.id=portfolio_id and p.user_id=auth.uid()));
 create policy "public portfolio items" on public.portfolio_items for select using(exists(select 1 from public.portfolios p where p.id=portfolio_id and p.is_public=true));

@@ -1,5 +1,24 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@page { margin: 16mm; }
+@media print {
+  body:has(#portfolio-print) { background: white; }
+  body:has(#portfolio-print) :not(:has(#portfolio-print), #portfolio-print, #portfolio-print *) {
+    display: none !important;
+  }
+  body:has(#portfolio-print) :has(#portfolio-print) {
+    position: static !important;
+    display: block !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+  #portfolio-print { max-width: none; padding: 0; }
+  #portfolio-print h2, #portfolio-print dt { break-after: avoid; }
+  #portfolio-print img { break-inside: avoid; }
+}
 *{box-sizing:border-box} body{margin:0;background:#f8f7f2;color:#17211b} button,input,textarea,select{font:inherit} button{cursor:pointer}.hide-scroll::-webkit-scrollbar{display:none}
 @layer components{.card{@apply rounded-3xl border border-black/5 bg-white shadow-card}.pill{@apply rounded-full px-3 py-1 text-xs font-semibold}.field{@apply w-full rounded-2xl border border-black/10 bg-white px-4 py-3 outline-none transition focus:border-brand-500 focus:ring-4 focus:ring-brand-100}.btn{@apply inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-bold transition active:scale-[.98]}.btn-primary{@apply btn bg-brand-600 text-white hover:bg-brand-700}.btn-soft{@apply btn bg-brand-50 text-brand-700 hover:bg-brand-100}}
